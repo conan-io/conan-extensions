@@ -4,6 +4,7 @@ import textwrap
 import os
 import datetime
 import re
+import sys
 
 import pytest
 
@@ -264,7 +265,7 @@ def test_formatted_time():
 
 def test_missing_files_warning():
     """
-    Test that there are no warnings about missing .tgz files
+    Test that there are no warnings about missing compressed files
     """
     run("conan new header_lib -d name=lib1 -d version=1.0")
     run("conan create . -f json > create.json")
@@ -273,4 +274,31 @@ def test_missing_files_warning():
     run("conan upload lib1/1.0 -r conancenter --dry-run")  # Simulate upload to generate the expected .tgz files
 
     out = run("conan art:build-info create create.json build_name 1 repo --with-dependencies > bi.json")
-    assert not "WARN: There are missing .tgz files" in out
+    assert not "WARN: There are missing compressed files" in out
+
+
+@pytest.mark.parametrize("compression, extension", [
+    ("gz", "tgz"),
+    ("xz", "txz"),
+    pytest.param("zst", "tzst", marks=pytest.mark.skipif(sys.version_info < (3, 14),
+                                                         reason="zst requires Python 3.14")),
+])
+def test_compression_formats(compression, extension):
+    """
+    Test that the compressed files are in the Build Info for every compression format
+    """
+    run("conan new header_lib -d name=lib1 -d version=1.0")
+    save("notes.txt", "exported file")
+    save("conanfile.py", load("conanfile.py").replace("exports_sources =", 'exports = "notes.txt"\n    exports_sources ='))
+    run("conan create . -f json > create.json")
+    run(f"conan upload lib1/1.0 -c -r conancenter --dry-run -cc core.upload:compression_format={compression}")
+
+    out = run("conan art:build-info create create.json build_name 1 repo > bi.json")
+    assert "There are missing compressed files" not in out
+
+    build_info = json.loads(load("bi.json"))
+    artifacts = {artifact["name"]: artifact for module in build_info["modules"] for artifact in module["artifacts"]}
+    for name in ("conan_export", "conan_sources", "conan_package"):
+        artifact = artifacts[f"{name}.{extension}"]
+        assert artifact["type"] == extension
+        assert artifact["path"].endswith(f"/{name}.{extension}")
