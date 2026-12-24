@@ -21,6 +21,8 @@ from utils import NotFoundException, api_request, assert_server_or_url_user_pass
 from cmd_property import get_properties, set_properties
 from cmd_server import get_url_user_password
 
+COMPRESSED_EXTENSIONS = (".tgz", ".txz", ".tzst")
+
 
 def get_buildinfo(build_name, build_number, url, user, password, project=None):
     request_url = f"{url}/api/build/{build_name}/{build_number}"
@@ -195,10 +197,15 @@ class _BuildInfo:
             reference = RecipeReference.loads(node.get("ref"))
             export_path = self._conan_api.cache.export_path(reference)
             if set(os.listdir(export_path)) != set(artifacts_names):  # Check if recipe has additional exports files
-                artifacts_names.append("conan_export.tgz")
-            artifacts_names.append("conan_sources.tgz")
+                artifacts_names.append("conan_export")
+            artifacts_names.append("conan_sources")
         else:
-            artifacts_names = ["conan_package.tgz", "conaninfo.txt", "conanmanifest.txt"]
+            artifacts_names = ["conan_package", "conaninfo.txt", "conanmanifest.txt"]
+
+        def _artifact_name(file_name):
+            # The extension of compressed files depends on core.upload:compression_format
+            name, extension = os.path.splitext(file_name)
+            return name if extension in COMPRESSED_EXTENSIONS else file_name
 
         def _get_local_artifacts():
             local_artifacts = []
@@ -212,8 +219,8 @@ class _BuildInfo:
 
             artifacts_folder = Path(artifacts_folder)
             dl_folder = artifacts_folder.parents[0] / "d"
-            dl_folder_files = [file for file in dl_folder.glob("*") if file.name in artifacts_names]
-            artifacts_folder_files = [file for file in artifacts_folder.glob("*") if file.name in artifacts_names]
+            dl_folder_files = [file for file in dl_folder.glob("*") if _artifact_name(file.name) in artifacts_names]
+            artifacts_folder_files = [file for file in artifacts_folder.glob("*") if _artifact_name(file.name) in artifacts_names]
             all_files = dl_folder_files + artifacts_folder_files
             
             processed_files = set()
@@ -241,7 +248,7 @@ class _BuildInfo:
 
                     local_artifacts.append(artifact_info)
 
-            missing_files = set(artifacts_names) - processed_files
+            missing_files = set(artifacts_names) - {_artifact_name(file_name) for file_name in processed_files}
             return (local_artifacts, missing_files)
 
         def _get_remote_artifacts(artifact):
@@ -288,18 +295,20 @@ class _BuildInfo:
 
         artifacts, missing = _get_local_artifacts()
         if missing:
-            tgz_items = {item for item in missing if item.endswith(".tgz") and "conan_sources.tgz" not in item}
-            if tgz_items:
-                ConanOutput().warning(f"There are missing .tgz files ({','.join(tgz_items)}). Make sure to upload the "
+            compressed_items = {item for item in missing if item in ("conan_export", "conan_package")}
+            if compressed_items:
+                ConanOutput().warning(f"There are missing compressed files ({','.join(compressed_items)}). Make sure to upload the "
                                       f"packages to Artifactory before creating a BuildInfo")
 
-        if 'conan_sources.tgz' in missing:
+        if "conan_sources" in missing:
             # check if we have the conan_sources in Artifactory, if it's not there
             # maybe the package comes from an installation that did not build the package
-            # so we don't fail if we can't find conan_sources.tgz
-            sources_artifact = _get_remote_artifacts("conan_sources.tgz")
-            if sources_artifact:
-                artifacts.append(sources_artifact)
+            # so we don't fail if we can't find conan_sources
+            for extension in COMPRESSED_EXTENSIONS:
+                sources_artifact = _get_remote_artifacts(f"conan_sources{extension}")
+                if sources_artifact:
+                    artifacts.append(sources_artifact)
+                    break
 
         folder = self.get_artifacts_folder(node, artifact_type)
         if not artifacts and folder:
