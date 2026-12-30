@@ -264,18 +264,15 @@ class _BuildInfo:
 
             request_url = f"{self._url}/api/storage/{origin_repo}/{remote_path}/{artifact}"
 
-            if not self._cached_artifact_info.get(request_url):
-                checksums = None
+            # Files not found are cached too, the same recipe can appear several times in the graph
+            if request_url not in self._cached_artifact_info:
                 try:
                     response = api_request("get", request_url, self._user, self._password)
-                    response_data = json.loads(response)
-                    checksums = response_data.get("checksums")
-                    self._cached_artifact_info[request_url] = checksums
-                # pass if not found, maybe we do not have the sources in the repo
+                    self._cached_artifact_info[request_url] = json.loads(response).get("checksums")
+                # not an error, maybe we do not have the sources in the repo
                 except NotFoundException:
-                    pass
-            else:
-                checksums = self._cached_artifact_info.get(request_url)
+                    self._cached_artifact_info[request_url] = None
+            checksums = self._cached_artifact_info[request_url]
 
             if checksums:
                 artifact_info = {"type": os.path.splitext(artifact)[1].lstrip('.'),

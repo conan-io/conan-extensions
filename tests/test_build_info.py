@@ -5,6 +5,8 @@ import os
 import datetime
 import re
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -302,3 +304,69 @@ def test_compression_formats(compression, extension):
         artifact = artifacts[f"{name}.{extension}"]
         assert artifact["type"] == extension
         assert artifact["path"].endswith(f"/{name}.{extension}")
+
+
+@pytest.fixture
+def fake_artifactory():
+    """
+    Local server that only has the .txz sources of lib1, and keeps track of the requested files
+    """
+    requested = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested.append(self.path)
+            found = "/lib1/" in self.path and self.path.endswith("/conan_sources.txz")
+            body = {"checksums": {"sha1": "sha1", "sha256": "sha256", "md5": "md5"}} if found else {}
+            self.send_response(200 if found else 404)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/artifactory", requested
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_remote_sources_requests(fake_artifactory):
+    """
+    Test that the sources are found in Artifactory with another compression format, and that
+    each file is requested only once, even if it was not found
+    """
+    url, requested = fake_artifactory
+    conanfile = textwrap.dedent("""
+        from conan import ConanFile
+
+        class Pkg(ConanFile):
+            version = "1.0"
+        """)
+    save("conanfile.py", conanfile)
+    run("conan create . --name=lib1")
+    save("conanfile.py", conanfile + '    requires = "lib1/1.0"\n')
+    run("conan create . --name=lib2 -f json > create.json")
+
+    # lib1 appears twice: as a module and as a dependency of lib2
+    run(f"conan art:build-info create create.json build_name 1 repo --url={url} "
+        "--with-dependencies --add-cached-deps > bi.json")
+
+    # The path ends like: <name>/<version>/_/<rrev>/export/<file>
+    requested_files = sorted((path.split("/")[-6], path.split("/")[-1]) for path in requested)
+    assert requested_files == [("lib1", "conan_sources.tgz"),
+                               ("lib1", "conan_sources.txz"),
+                               ("lib2", "conan_sources.tgz"),
+                               ("lib2", "conan_sources.txz"),
+                               ("lib2", "conan_sources.tzst")]
+
+    build_info = json.loads(load("bi.json"))
+    entries = [entry for module in build_info["modules"]
+               for entry in module["artifacts"] + module.get("dependencies", [])]
+    sources = [entry for entry in entries if "conan_sources" in entry.get("name", entry.get("id"))]
+    # Once in the lib1 module and once in the dependencies of lib2
+    assert len(sources) == 2
+    for entry in sources:
+        assert entry["type"] == "txz"
+        assert entry["sha1"] == "sha1"
