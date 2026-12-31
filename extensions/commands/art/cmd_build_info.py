@@ -17,11 +17,9 @@ except:
 from conan import conan_version
 from conan.tools.scm import Version
 
-from utils import NotFoundException, api_request, assert_server_or_url_user_password, load_json
+from utils import COMPRESSED_EXTENSIONS, NotFoundException, api_request, assert_server_or_url_user_password, load_json
 from cmd_property import get_properties, set_properties
 from cmd_server import get_url_user_password
-
-COMPRESSED_EXTENSIONS = (".tgz", ".txz", ".tzst")
 
 
 def get_buildinfo(build_name, build_number, url, user, password, project=None):
