@@ -8,7 +8,7 @@ from conan.api.model import MultiPackagesList, PkgReference, RecipeReference
 from conan.api.output import ConanOutput
 from conan.cli.command import conan_command
 from conan.errors import ConanException
-from utils import api_request, assert_server_or_url_user_password, NotFoundException
+from utils import COMPRESSED_EXTENSIONS, api_request, assert_server_or_url_user_password, NotFoundException
 from cmd_server import get_url_user_password
 
 # All the requests share this session, so they reuse the connection to the server instead of opening a new one
@@ -97,9 +97,8 @@ def _promote_package_prev(url, user, password, origin, destination, pref_with_pr
                              "Make sure the package exists and is complete in the origin repository.")
 
     # Promote package binaries
-    package_extension = ["tgz", "tzst", "txz"]
-    for ext in package_extension:
-        conan_package = f"conan_package.{ext}"
+    for extension in COMPRESSED_EXTENSIONS:
+        conan_package = f"conan_package{extension}"
         if conan_package in folder_contents:
             _promote_path(url, user, password, origin, destination,
                           path=f"{revision_path}/{conan_package}")

@@ -3,6 +3,9 @@ import requests
 
 from conan.errors import ConanException
 
+# Compressed files have one of these extensions, depending on core.upload:compression_format
+COMPRESSED_EXTENSIONS = (".tgz", ".txz", ".tzst")
+
 
 def load_json(json_file):
     try:
